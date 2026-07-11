@@ -1,5 +1,6 @@
 server:
-  port: 8081
+  # Render/Railway/Heroku-style hosts inject their own PORT env var at runtime.
+  port: ${PORT:8081}
 
 spring:
   application:
