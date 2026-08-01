@@ -1,15 +1,30 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { createRoom, roomExists } from "../lib/api";
+import { createRoom, myRooms, roomExists } from "../lib/api";
+import { getUsername, isLoggedIn, logout } from "../lib/auth";
+import type { RoomSummary } from "../lib/types";
 
 const NAME_STORAGE_KEY = "collab-editor:display-name";
 
 export default function Landing() {
   const navigate = useNavigate();
-  const [name, setName] = useState(() => localStorage.getItem(NAME_STORAGE_KEY) || "");
+  const loggedIn = isLoggedIn();
+  const username = getUsername();
+
+  const [name, setName] = useState(() => localStorage.getItem(NAME_STORAGE_KEY) || username || "");
   const [joinCode, setJoinCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [rooms, setRooms] = useState<RoomSummary[]>([]);
+  const [roomsLoading, setRoomsLoading] = useState(loggedIn);
+
+  useEffect(() => {
+    if (!loggedIn) return;
+    myRooms()
+      .then(setRooms)
+      .catch(() => setRooms([]))
+      .finally(() => setRoomsLoading(false));
+  }, [loggedIn]);
 
   const persistName = (value: string) => {
     setName(value);
@@ -59,12 +74,36 @@ export default function Landing() {
     }
   };
 
+  const handleLogout = () => {
+    logout();
+    window.location.reload();
+  };
+
   return (
-    <div className="relative min-h-screen flex items-center justify-center px-4 overflow-hidden bg-black">
-      {/* Ambient background glows */}
+    <div className="relative min-h-screen flex flex-col items-center justify-center px-4 overflow-hidden bg-black py-16">
       <div className="fixed inset-0 pointer-events-none">
         <div className="absolute top-1/4 -left-20 w-96 h-96 bg-indigo-500/10 rounded-full blur-[120px]" />
         <div className="absolute bottom-1/4 -right-20 w-96 h-96 bg-emerald-400/10 rounded-full blur-[120px]" />
+      </div>
+
+      <div className="absolute top-6 right-6 z-10">
+        {loggedIn ? (
+          <div className="flex items-center gap-3 text-sm">
+            <span className="text-white/50">
+              Signed in as <span className="text-white font-medium">{username}</span>
+            </span>
+            <button onClick={handleLogout} className="text-white/40 hover:text-white transition-colors">
+              Log out
+            </button>
+          </div>
+        ) : (
+          <button
+            onClick={() => navigate("/auth")}
+            className="text-sm text-white/60 hover:text-white transition-colors border border-white/10 rounded-full px-4 py-1.5 hover:border-white/30"
+          >
+            Log in / Sign up
+          </button>
+        )}
       </div>
 
       <div className="relative w-full max-w-md">
@@ -80,9 +119,7 @@ export default function Landing() {
           </p>
         </div>
 
-        <div
-          className="bg-white/[0.04] border border-white/10 rounded-2xl p-6 space-y-5 backdrop-blur-xl shadow-[0_0_60px_-15px_rgba(255,255,255,0.08)]"
-        >
+        <div className="bg-white/[0.04] border border-white/10 rounded-2xl p-6 space-y-5 backdrop-blur-xl shadow-[0_0_60px_-15px_rgba(255,255,255,0.08)]">
           <div>
             <label className="block text-xs uppercase tracking-wider text-white/40 mb-2">
               Your display name
@@ -134,6 +171,38 @@ export default function Landing() {
           Built by Yash Sherikar · Spring Boot (WebSocket/STOMP) + React + Monaco
         </p>
       </div>
+
+      {loggedIn && (
+        <div className="relative w-full max-w-md mt-10">
+          <h2 className="text-xs uppercase tracking-wider text-white/40 mb-3 px-1">My Rooms</h2>
+
+          {roomsLoading && <p className="text-white/30 text-sm px-1">Loading…</p>}
+
+          {!roomsLoading && rooms.length === 0 && (
+            <p className="text-white/30 text-sm px-1">
+              No saved rooms yet — create one above and it'll show up here.
+            </p>
+          )}
+
+          <div className="space-y-2">
+            {rooms.map((room) => (
+              <button
+                key={room.roomId}
+                onClick={() => navigate(`/room/${room.roomId}?name=${encodeURIComponent(name || username || "")}`)}
+                className="w-full text-left bg-white/[0.03] border border-white/10 rounded-xl px-4 py-3 hover:border-white/25 hover:bg-white/[0.06] transition-all group"
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-mono text-sm text-white/80 tracking-wider">{room.roomId}</span>
+                  <span className="text-[10px] uppercase tracking-wider text-white/30">{room.language}</span>
+                </div>
+                <p className="text-xs text-white/40 truncate font-mono group-hover:text-white/60 transition-colors">
+                  {room.preview}
+                </p>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

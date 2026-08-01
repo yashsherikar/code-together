@@ -45,7 +45,6 @@ public class Judge0Service {
         this.restTemplate = restTemplate;
     }
 
-    /** Languages we allow execution for, mapped to Judge0 CE's language IDs. */
     private static final Map<String, Integer> LANGUAGE_IDS = Map.of(
             "javascript", 63,
             "typescript", 74,
@@ -68,8 +67,6 @@ public class Judge0Service {
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
-        // Only attach RapidAPI auth headers if a key is actually configured — the
-        // default free public instance (ce.judge0.com) needs no authentication at all.
         if (apiKey != null && !apiKey.isBlank()) {
             headers.set("X-RapidAPI-Key", apiKey);
             headers.set("X-RapidAPI-Host", apiHost);

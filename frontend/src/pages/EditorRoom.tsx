@@ -13,6 +13,10 @@ type MonacoEditor = editorNs.editor.IStandaloneCodeEditor;
 type Monaco = typeof editorNs;
 
 const DEBOUNCE_MS = 150;
+// Matches the backend's autosave sweep interval (app.room.autosave-interval-ms).
+// Purely a client-side heuristic for the "Saved" indicator — the actual save
+// happens server-side regardless of whether this tab is open to see it.
+const AUTOSAVE_INDICATOR_MS = 5500;
 
 export default function EditorRoom() {
   const { roomId = "" } = useParams();
@@ -25,8 +29,10 @@ export default function EditorRoom() {
   const isRemoteUpdate = useRef(false);
   const pendingContentRef = useRef<string | null>(null);
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveIndicatorTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const decorationIds = useRef<string[]>([]);
   const [copied, setCopied] = useState(false);
+  const [saveState, setSaveState] = useState<"saved" | "pending" | "saving">("saved");
 
   const applyRemoteContent = useCallback((content: string) => {
     const editor = editorRef.current;
@@ -74,7 +80,6 @@ export default function EditorRoom() {
     },
   });
 
-  // Redirect back to landing if this was opened without a display name.
   useEffect(() => {
     if (!name) navigate("/");
   }, [name, navigate]);
@@ -128,9 +133,15 @@ export default function EditorRoom() {
     if (isRemoteUpdate.current) return;
     const content = value ?? "";
 
+    setSaveState("pending");
+
     if (debounceTimer.current) clearTimeout(debounceTimer.current);
     debounceTimer.current = setTimeout(() => {
       sendEdit(content);
+      setSaveState("saving");
+
+      if (saveIndicatorTimer.current) clearTimeout(saveIndicatorTimer.current);
+      saveIndicatorTimer.current = setTimeout(() => setSaveState("saved"), AUTOSAVE_INDICATOR_MS);
     }, DEBOUNCE_MS);
   };
 
@@ -141,7 +152,7 @@ export default function EditorRoom() {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
-      // Clipboard API unavailable (e.g. insecure context) — silently ignore for MVP.
+      // Clipboard API unavailable — silently ignore for MVP.
     }
   };
 
@@ -152,8 +163,6 @@ export default function EditorRoom() {
     setShowOutput(true);
     try {
       await runCode(roomId, language, code, name);
-      // The actual result arrives via the WebSocket broadcast (onRunResult above),
-      // which also flips `running` back to false — kept in sync for everyone in the room.
     } catch (e) {
       setRunning(false);
       setRunError(e instanceof Error ? e.message : "Couldn't run the code right now.");
@@ -161,11 +170,7 @@ export default function EditorRoom() {
   };
 
   const statusColor =
-    status === "connected"
-      ? "bg-emerald-400"
-      : status === "connecting"
-      ? "bg-amber-400"
-      : "bg-red-400";
+    status === "connected" ? "bg-emerald-400" : status === "connecting" ? "bg-amber-400" : "bg-red-400";
 
   const statusLabel =
     status === "connected"
@@ -175,6 +180,9 @@ export default function EditorRoom() {
       : status === "disconnected"
       ? "Reconnecting…"
       : "Connection error";
+
+  const saveLabel =
+    saveState === "pending" ? "Editing…" : saveState === "saving" ? "Saving…" : "Saved";
 
   return (
     <div className="h-screen flex flex-col bg-black">
@@ -198,6 +206,8 @@ export default function EditorRoom() {
             >
               {roomId} {copied ? "✓ copied" : "⧉"}
             </button>
+            <span className="text-white/20 shrink-0 hidden sm:inline">·</span>
+            <span className="text-[11px] text-white/30 hidden sm:inline">{saveLabel}</span>
           </div>
         </div>
 
@@ -256,7 +266,6 @@ export default function EditorRoom() {
   );
 }
 
-/** Injects a <style> tag (once per session) so remote cursors render in that user's color. */
 const injectedStyles = new Set<string>();
 function injectCursorStyle(sessionId: string, color: string) {
   if (injectedStyles.has(sessionId)) return;

@@ -9,6 +9,8 @@ RUN mvn -B clean package -DskipTests
 # --- Runtime stage ---
 FROM eclipse-temurin:17-jre-alpine
 WORKDIR /app
+# Persist the H2 database file outside the container's writable layer.
+VOLUME /app/data
 COPY --from=build /app/target/*.jar app.jar
 EXPOSE 8081
 ENTRYPOINT ["java", "-jar", "app.jar"]

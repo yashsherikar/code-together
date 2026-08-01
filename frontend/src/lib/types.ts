@@ -41,6 +41,20 @@ export interface RunResult {
   triggeredBy: string | null;
 }
 
+export interface RoomSummary {
+  roomId: string;
+  title: string;
+  language: string;
+  updatedAt: string;
+  preview: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  username: string;
+  email: string;
+}
+
 export const SUPPORTED_LANGUAGES = [
   { id: "javascript", label: "JavaScript", executable: true },
   { id: "typescript", label: "TypeScript", executable: true },

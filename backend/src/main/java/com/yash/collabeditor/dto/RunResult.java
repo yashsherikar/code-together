@@ -8,11 +8,11 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @AllArgsConstructor
 public class RunResult {
-    private String status;       // e.g. "Accepted", "Compilation Error", "Runtime Error", ...
+    private String status;
     private String stdout;
     private String stderr;
     private String compileOutput;
-    private String time;         // seconds, as returned by Judge0
-    private String memory;       // KB, as returned by Judge0
+    private String time;
+    private String memory;
     private String triggeredBy;
 }

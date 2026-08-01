@@ -10,11 +10,10 @@ import org.springframework.messaging.handler.annotation.DestinationVariable;
 import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.messaging.handler.annotation.Payload;
-import org.springframework.messaging.simp.annotation.SendToUser;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.messaging.simp.annotation.SendToUser;
 import org.springframework.stereotype.Controller;
-
 
 @Controller
 @RequiredArgsConstructor
@@ -36,9 +35,6 @@ public class RoomSocketController {
 
         roomService.addParticipant(roomIdUpper, sessionId, message.getName());
 
-        // Tell this client its own session id privately (used to tell "me" apart from others).
-        // Works for anonymous (unauthenticated) STOMP sessions: Spring resolves user-destinations
-        // by session id when no security Principal is present.
         messagingTemplate.convertAndSendToUser(sessionId, "/queue/session", new SessionInfo(sessionId));
 
         broadcastSnapshot(room, sessionId);

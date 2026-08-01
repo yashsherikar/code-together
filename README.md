@@ -1,12 +1,10 @@
 # CodeTogether — Real-Time Collaborative Code Editor
 
-Write code with someone else, live, in the same editor — no sign-up, just a room code.
-Built to explore real-time systems: WebSockets, pub/sub messaging, and multi-client state
-synchronization, on top of a Spring Boot backend and a React/Monaco frontend.
+Write code with someone else, live, in the same editor. Create an account to save your
+sessions and pick them up later, or jump in as a guest with just a room code — no
+sign-up required either way.
 
 > Live demo: _add your deployed link here_
-> Backend repo runs on: Spring Boot 3 · WebSocket (STOMP) · Java 17
-> Frontend runs on: React 18 · TypeScript · Vite · Monaco Editor (VS Code's editor)
 
 ---
 
@@ -16,40 +14,71 @@ synchronization, on top of a Spring Boot backend and a React/Monaco frontend.
 - Everyone in the room sees **the same code, updating live**, as each person types.
 - **Colored cursors** show where each collaborator is working in the file.
 - **Presence list** shows who's currently in the room.
-- **Language switcher** (JavaScript, TypeScript, Python, Java, C++, C#, Go, SQL, JSON, HTML, CSS, Markdown) — changes syntax highlighting for everyone in the room instantly.
-- **Run Code** — for executable languages (JS, TS, Python, Java, C++, C#, Go), hit Run to actually execute the code via [Judge0](https://judge0.com) and see stdout/stderr/compile errors, broadcast to everyone in the room.
-- Rooms are ephemeral: no database, no accounts. A room is cleaned up automatically once everyone leaves and it's been idle for a while.
+- **Language switcher** (JavaScript, TypeScript, Python, Java, C++, C#, Go, SQL, JSON, HTML, CSS, Markdown).
+- **Run Code** — for executable languages, hit Run to execute via [Judge0](https://judge0.com) and see stdout/stderr/compile errors, broadcast to everyone in the room.
+- **Accounts + saved rooms** — log in and every room you create is saved to your account, so you can close the tab and come back to it later from "My Rooms." Guests can still create/join rooms freely; they just won't show up in anyone's saved list.
+- **Autosave** — like VS Code, content is saved automatically every few seconds while you type, not on every keystroke.
+- **Rate limiting** — login/register and code execution are rate-limited per IP to prevent abuse.
 
 ## Architecture
 
+This is a proper layered Spring Boot app, not a script:
+
 ```
-┌─────────────┐        WebSocket (STOMP over SockJS)        ┌──────────────────┐
-│   React +   │ ◄──────────────────────────────────────────►│   Spring Boot      │
-│   Monaco    │                                              │   WebSocket broker │
-│  (frontend) │        REST (create / validate room)         │   + Room registry  │
-└─────────────┘ ────────────────────────────────────────────►│   (in-memory)      │
-                                                               └──────────────────┘
+Controller  →  Service  →  Repository  →  Database
+   ↑              ↑
+ DTOs      In-memory "hot" session state (live WebSocket collaboration)
 ```
 
-**Backend (`/backend`)**
-- `RoomService` — in-memory registry of rooms (`ConcurrentHashMap`), participant tracking per WebSocket session, and a scheduled sweep that evicts empty rooms after a TTL.
-- `RoomSocketController` — STOMP `@MessageMapping` handlers for `join`, `edit`, `cursor`, and `language` events. Broadcasts go out over `/topic/room/{roomId}` (full state) and `/topic/room/{roomId}/edit` (lightweight content diffs) so the editor doesn't have to re-render the whole participant list on every keystroke.
-- `WebSocketEventListener` — cleans up a participant automatically when their WebSocket disconnects (tab closed, network drop, etc.).
-- No database — rooms live in memory for the process lifetime. That's a deliberate MVP choice (see [Known Limitations](#known-limitations)).
+**`entity/`** — JPA entities, the durable database schema: `User`, `RoomEntity`.
 
-**Frontend (`/frontend`)**
-- `useCollabSocket` — a hook wrapping a single STOMP client connection: subscribes to a room's topics *before* announcing "join" (so the join broadcast, carrying full room state, is guaranteed to be received), and exposes `sendEdit` / `sendCursor` / `sendLanguage`.
-- `EditorRoom` — wires Monaco's imperative editor API directly (rather than a fully-controlled `value` prop) so remote edits can update the model without resetting the local user's cursor position.
-- Remote cursors are rendered as colored decorations directly in the Monaco editor.
+**`repository/`** — Spring Data JPA repositories (`UserRepository`, `RoomRepository`) — no hand-written SQL.
 
-## Why last-write-wins instead of OT/CRDT
+**`model/`** — the in-memory, "hot" representation of an actively-collaborated-on room
+(`Room`, `Participant`). Every keystroke updates this directly, with zero database I/O
+on the typing path.
 
-This is the one architectural trade-off worth calling out explicitly: content sync here is
-**last-write-wins with a monotonic revision counter**, not Operational Transformation or a CRDT
-(like Yjs). For an MVP with a handful of collaborators in the same file, this is simple, easy to
-reason about, and works well in practice. It is *not* what you'd want for Google-Docs-scale
-concurrent editing, where two people type in the exact same spot in the same millisecond — a
-proper OT/CRDT layer would be the next architectural step if this became a real product.
+**`service/`** — business logic:
+- `UserService` — registration/login, password hashing.
+- `RoomService` — hybrid cache: looks a room up in memory first, falling back to
+  loading it from the database (e.g. after a server restart) and re-hydrating the cache.
+- `RoomPersistenceService` — a scheduled job that flushes rooms marked "dirty" to the
+  database every few seconds. This is the autosave: a burst of keystrokes becomes one
+  write, not hundreds.
+- `Judge0Service` — proxies code execution to Judge0's sandboxed runners.
+
+**`controller/`** — REST endpoints (`AuthController`, `RoomRestController`, `RunController`)
+and the STOMP/WebSocket message handlers (`RoomSocketController`) for real-time sync.
+
+**`security/`** — JWT issuing/validation (`JwtService`), an optional-auth filter
+(`JwtAuthFilter` — invalid/missing tokens don't block guest access), and the
+Spring Security filter chain (`SecurityConfig`).
+
+**`config/`** — cross-cutting concerns: WebSocket setup, CORS, rate limiting
+(`RateLimitFilter`), global exception handling.
+
+### Why two representations of a "room"?
+
+`RoomEntity` (database) and `Room` (in-memory) look similar but serve different jobs.
+Every keystroke touches the in-memory `Room` — fast, no I/O. A scheduled job flushes
+*dirty* in-memory rooms to `RoomEntity` every few seconds. This "hot cache + durable
+store" split is the same pattern real collaborative editors use — it's the difference
+between "the app works" and "the app survives 50 people typing at once."
+
+### Auth is optional, not required
+
+Registering gets you a **JWT** and a **"My Rooms" list** — but you can create and join
+rooms as a guest with zero friction, same as before. `JwtAuthFilter` treats a
+missing/invalid token as "anonymous," not an error, so most endpoints stay open. Only
+`/api/rooms/mine` requires a logged-in user (enforced in `SecurityConfig`).
+
+### Why last-write-wins instead of OT/CRDT
+
+Content sync is **last-write-wins with a monotonic revision counter**, not Operational
+Transformation or a CRDT (like Yjs). For a handful of collaborators in the same file,
+this is simple and works well in practice. It's not what you'd want for Google-Docs-scale
+concurrent editing where two people type in the exact same spot in the same millisecond —
+a proper OT/CRDT layer would be the next step if this became a real product.
 
 ## Getting started
 
@@ -67,47 +96,59 @@ Frontend: http://localhost:3000 · Backend: http://localhost:8081
 cd backend
 mvn spring-boot:run
 ```
-Runs on `http://localhost:8081`.
+Runs on `http://localhost:8081`. On first run it creates a file-based H2 database at
+`backend/data/collabeditor.mv.db` — no separate DB install needed.
 
 **Frontend** (requires Node 20+):
 ```bash
 cd frontend
-cp .env.example .env   # defaults to http://localhost:8081, edit if needed
+cp .env.example .env
 npm install
 npm run dev
 ```
 Runs on `http://localhost:5173`.
 
-### "Run Code" — works out of the box, no signup needed
+### "Run Code" — works out of the box
 
-The Run button uses [Judge0](https://judge0.com)'s **free public instance** (`ce.judge0.com`) by default — no API key, no signup, no credit card. It's rate-limited for fair use, which is plenty for demo/portfolio traffic.
-
-If you outgrow the public instance (or want dedicated capacity), you can point at a RapidAPI-hosted or self-hosted Judge0 instance instead by setting these environment variables before starting the backend:
-```bash
-export JUDGE0_BASE_URL=https://judge0-ce.p.rapidapi.com
-export JUDGE0_API_KEY=your-rapidapi-key
-```
-This is entirely optional — the app works fully without it.
+Uses Judge0's free public instance (`ce.judge0.com`) by default — no signup needed.
+See `judge0.*` in `application.yml` to point at RapidAPI or a self-hosted instance instead.
 
 ## Deploying
 
-- **Backend**: any host that runs a Java process works (Railway, Render, an EC2 box, Fly.io). Just make sure `app.cors.allowed-origins` (in `application.yml`, or the `APP_CORS_ALLOWED_ORIGINS` env var) includes your deployed frontend's origin.
-- **Frontend**: any static host (Vercel, Netlify, GitHub Pages). Set `VITE_API_BASE_URL` to your deployed backend's URL at build time. The app uses `HashRouter`, so it works on static hosts without any server-side rewrite rules.
+- **Backend**: any host that runs a Java process (Render, Railway, Fly.io, an EC2 box).
+  Set `APP_CORS_ALLOWED_ORIGINS` to your deployed frontend's URL, and `JWT_SECRET` to a
+  real random 32+ character string (don't use the dev default in production).
+
+  ⚠️ **Important if you deploy the H2 file DB as-is**: most free-tier hosts (including
+  Render's free web services) have an **ephemeral filesystem** — anything written to disk
+  is wiped on every restart/redeploy. The H2 file database will *not* actually persist
+  across deploys there. For real production persistence, either (a) attach a persistent
+  disk if your host offers one, or (b) point `DB_URL`/`DB_DRIVER`/`DB_USERNAME`/`DB_PASSWORD`
+  at a real hosted Postgres instance instead (Render, Supabase, and Neon all have free
+  Postgres tiers) — the JPA/Hibernate layer doesn't care which database it's talking to.
+
+- **Frontend**: any static host (Vercel, Netlify, GitHub Pages). Set `VITE_API_BASE_URL`
+  to your deployed backend's URL at build time. Uses `HashRouter`, so it works on static
+  hosts with no server-side rewrite rules needed.
 
 ## Known limitations
 
 - **Last-write-wins sync**, not OT/CRDT — see above.
-- **No persistence** — rooms and their content live only in server memory. Restarting the backend clears all active rooms. Adding Redis (for room state) or Postgres (for saved sessions) would be the natural next step.
-- **Single backend instance** — the STOMP broker is in-memory (`enableSimpleBroker`), so this doesn't horizontally scale across multiple backend instances out of the box. Swapping in a message broker relay (RabbitMQ/ActiveMQ) would fix that.
-- **No code execution** for SQL/JSON/HTML/CSS/Markdown — Judge0 doesn't run these as standalone programs, so the Run button only appears for actually-executable languages.
-- **Shared public rate limits** — the default Judge0 instance (`ce.judge0.com`) is free but shared/rate-limited. Fine for demo/portfolio use; for heavier use, point at your own Judge0 instance (see above).
-- **No authentication** — anyone with the room code can join. Fine for an MVP/demo; a real product would add room passwords or invite-only links.
+- **Single backend instance** — the STOMP broker and rate limiter are in-memory, so this
+  doesn't horizontally scale across multiple instances out of the box. A Redis-backed
+  rate limiter and a STOMP relay (RabbitMQ) would be the next steps for that.
+- **No password reset / email verification** — registration/login only. Fine for a
+  portfolio demo; a real product would add these.
+- **No code execution** for SQL/JSON/HTML/CSS/Markdown — Judge0 doesn't run these as
+  standalone programs.
+- **Shared public rate limits on Judge0** — the default instance is free but shared;
+  point at your own instance for heavier use.
 
 ## Tech stack
 
 | Layer | Tech |
 |---|---|
-| Backend | Java 17, Spring Boot 3, Spring WebSocket (STOMP), Lombok, Judge0 (code execution) |
+| Backend | Java 17, Spring Boot 3, Spring WebSocket (STOMP), Spring Security, Spring Data JPA, JWT (jjwt), Bucket4j (rate limiting), H2, Lombok, Judge0 |
 | Frontend | React 18, TypeScript, Vite, Monaco Editor, @stomp/stompjs, SockJS, Tailwind CSS |
 | Infra | Docker, Docker Compose |
 

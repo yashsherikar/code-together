@@ -11,8 +11,6 @@ public class Participant {
     private String sessionId;
     private String name;
     private String color;
-
-    // Cursor / selection position in the editor, in Monaco's {lineNumber, column} shape.
     private int cursorLine = 1;
     private int cursorColumn = 1;
 }

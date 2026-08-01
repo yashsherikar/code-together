@@ -9,19 +9,15 @@ import type {
   RunResult,
   SessionInfo,
 } from "./types";
-
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8081";
+import { API_BASE_URL } from "./api";
 
 export type ConnectionStatus = "idle" | "connecting" | "connected" | "disconnected" | "error";
 
 interface UseCollabSocketOptions {
   roomId: string;
   name: string;
-  /** Called whenever a remote edit arrives (not one this client originated). */
   onRemoteEdit: (content: string) => void;
-  /** Called whenever another participant's cursor moves. */
   onRemoteCursor: (cursor: CursorBroadcast) => void;
-  /** Called whenever a "Run Code" result comes back for this room. */
   onRunResult?: (result: RunResult) => void;
 }
 
@@ -36,13 +32,6 @@ interface UseCollabSocketResult {
   sendLanguage: (language: string) => void;
 }
 
-/**
- * Manages a single STOMP-over-WebSocket connection to a collaborative room.
- *
- * Connection sequence matters: we subscribe to the room's topics BEFORE
- * sending the "join" message, so the join broadcast (which carries the
- * full room snapshot) is guaranteed to be received by this client too.
- */
 export function useCollabSocket({
   roomId,
   name,
@@ -59,8 +48,6 @@ export function useCollabSocket({
   const clientRef = useRef<Client | null>(null);
   const lastAppliedRevision = useRef(0);
 
-  // Keep the latest callbacks in refs so the connect effect doesn't need to
-  // re-run (and reconnect) every time a parent re-renders with new closures.
   const onRemoteEditRef = useRef(onRemoteEdit);
   const onRemoteCursorRef = useRef(onRemoteCursor);
   const onRunResultRef = useRef(onRunResult);
@@ -84,19 +71,16 @@ export function useCollabSocket({
     client.onConnect = () => {
       setStatus("connected");
 
-      // 1) Learn our own session id (private queue).
       client.subscribe("/user/queue/session", (message: IMessage) => {
         const info: SessionInfo = JSON.parse(message.body);
         setMySessionId(info.sessionId);
       });
 
-      // 2) Private error channel.
       client.subscribe("/user/queue/errors", (message: IMessage) => {
         setErrorMessage(message.body);
         setStatus("error");
       });
 
-      // 3) Full-state snapshot: sent on join / leave / language change.
       client.subscribe(`/topic/room/${roomId}`, (message: IMessage) => {
         const snapshot: RoomSnapshot = JSON.parse(message.body);
         setParticipants(snapshot.participants);
@@ -107,7 +91,6 @@ export function useCollabSocket({
         }
       });
 
-      // 4) Lightweight content edits.
       client.subscribe(`/topic/room/${roomId}/edit`, (message: IMessage) => {
         const edit: EditBroadcast = JSON.parse(message.body);
         if (edit.revision <= lastAppliedRevision.current) return;
@@ -115,19 +98,16 @@ export function useCollabSocket({
         onRemoteEditRef.current(edit.content);
       });
 
-      // 5) Remote cursor positions.
       client.subscribe(`/topic/room/${roomId}/cursor`, (message: IMessage) => {
         const cursor: CursorBroadcast = JSON.parse(message.body);
         onRemoteCursorRef.current(cursor);
       });
 
-      // 6) "Run Code" results, broadcast to everyone in the room.
       client.subscribe(`/topic/room/${roomId}/run`, (message: IMessage) => {
         const result: RunResult = JSON.parse(message.body);
         onRunResultRef.current?.(result);
       });
 
-      // Now that subscriptions are live, announce ourselves.
       client.publish({
         destination: `/app/room/${roomId}/join`,
         body: JSON.stringify({ name }),
@@ -195,5 +175,3 @@ export function useCollabSocket({
     sendLanguage,
   };
 }
-
-export { API_BASE_URL };

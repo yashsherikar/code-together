@@ -6,11 +6,34 @@ spring:
   application:
     name: collab-editor
 
+  # File-based H2 database — no install required, data persists to ./data/collabeditor.mv.db
+  # between restarts. Point these at Postgres in production (see README).
+  datasource:
+    url: ${DB_URL:jdbc:h2:file:./data/collabeditor;AUTO_SERVER=TRUE}
+    driver-class-name: ${DB_DRIVER:org.h2.Driver}
+    username: ${DB_USERNAME:sa}
+    password: ${DB_PASSWORD:}
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: false
+
 app:
   cors:
     allowed-origins: "http://localhost:5173,https://yashsherikar.github.io"
   room:
     inactive-ttl-minutes: 120
+    autosave-interval-ms: 5000
+
+jwt:
+  # IMPORTANT: override this in production via the JWT_SECRET env var.
+  # Must be at least 256 bits (32+ characters) for HS256.
+  secret: ${JWT_SECRET:this-is-a-dev-only-secret-key-change-me-in-production-please-32chars}
+  expiration-minutes: ${JWT_EXPIRATION_MINUTES:1440}
 
 judge0:
   # Judge0's free public instance — no signup or API key required.
@@ -19,3 +42,14 @@ judge0:
   base-url: ${JUDGE0_BASE_URL:https://ce.judge0.com}
   api-key: ${JUDGE0_API_KEY:}
   api-host: ${JUDGE0_API_HOST:judge0-ce.p.rapidapi.com}
+
+rate-limit:
+  auth:
+    capacity: 10
+    refill-per-minute: 10
+  run:
+    capacity: 15
+    refill-per-minute: 15
+  general:
+    capacity: 120
+    refill-per-minute: 120

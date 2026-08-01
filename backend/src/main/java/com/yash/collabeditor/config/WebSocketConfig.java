@@ -7,13 +7,6 @@ import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBr
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
 
-/**
- * Configures the STOMP-over-WebSocket message broker.
- *
- * Clients connect to /ws (with SockJS fallback for restrictive networks/proxies).
- * - Messages sent to "/app/**" are routed to @MessageMapping handlers.
- * - Messages broadcast on "/topic/**" are pushed to all subscribers of that topic.
- */
 @Configuration
 @EnableWebSocketMessageBroker
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
@@ -31,7 +24,6 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Override
     public void configureMessageBroker(MessageBrokerRegistry registry) {
         // Simple in-memory broker; fine for a single-instance MVP.
-        // For multi-instance scaling, swap this for a STOMP relay (e.g. RabbitMQ).
         registry.enableSimpleBroker("/topic");
         registry.setApplicationDestinationPrefixes("/app");
     }

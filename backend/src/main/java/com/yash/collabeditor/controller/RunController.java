@@ -25,8 +25,6 @@ public class RunController {
                 request.getTriggeredBy()
         );
 
-        // Broadcast to everyone in the room (including the person who clicked Run),
-        // so the output panel stays in sync for the whole session.
         messagingTemplate.convertAndSend("/topic/room/" + roomId.toUpperCase() + "/run", result);
 
         return ResponseEntity.ok(result);
